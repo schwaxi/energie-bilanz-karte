@@ -1,4 +1,4 @@
-// energie-bilanz-karte v1.0.0
+// energie-bilanz-karte v1.0.1
 // Einzeln installierbares Modul (Home Assistant Marketplace / HACS, Kategorie Dashboard).
 window.customCards = window.customCards || [];
 window.customCardFeatures = window.customCardFeatures || [];
@@ -312,7 +312,7 @@ class EnergieBilanzKarte extends HTMLElement {
 }
 if (!customElements.get("energie-bilanz-karte")) customElements.define("energie-bilanz-karte", EnergieBilanzKarte);
 if (!window.customCards.some((c) => c.type === "energie-bilanz-karte"))
-  window.customCards.push({ type: "energie-bilanz-karte", name: "Energie-Bilanz", description: "Monatsbilanz mit Vormonat/Vorjahr/Durchschnitt, SOLL/IST, Speicher und Finanzen" });
+  window.customCards.push({ type: "energie-bilanz-karte", name: "Energie-Bilanz", description: "Monatsbilanz mit Vormonat/Vorjahr/Durchschnitt, SOLL/IST, Speicher und Finanzen", preview: true });
 }
 
 console.info("%c energie-bilanz-karte %c v1.0.0 ", "color:#fff;background:#03a9f4;font-weight:700", "color:#03a9f4");
