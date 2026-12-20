@@ -38,6 +38,25 @@ SOLL/IST (Durchschnitt gleicher Monat der Vorjahre), PV-Verteilung, Speicher, Fi
   ab: "2024-01"   # optional, erster Monat
 ```
 
+## Sensoren
+
+Geeignet sind alle Energiezähler mit Langzeitstatistik (`state_class: total_increasing` oder `total`),
+egal ob in Wh, kWh, MWh oder GJ – Home Assistant rechnet die Werte für die Karte auf kWh um.
+Leistungssensoren (W) passen nicht; die Karte zeigt dann einen Hinweis.
+
+```yaml
+type: custom:energie-bilanz-karte
+pv: sensor.pv_energie
+bezug: sensor.netzbezug_energie
+einspeisung: sensor.einspeisung_energie
+laden: sensor.batterie_geladen      # optional
+entladen: sensor.batterie_entladen  # optional
+ab: "2024-01"
+batterie_kwh: 10
+preis_bezug: 0.30          # €/kWh
+preis_einspeisung: 0.08    # €/kWh
+```
+
 ## Lizenz
 
 MIT

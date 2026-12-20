@@ -1,4 +1,4 @@
-// energie-bilanz-karte v1.0.1
+// energie-bilanz-karte v1.1.0
 // Einzeln installierbares Modul (Home Assistant Marketplace / HACS, Kategorie Dashboard).
 window.customCards = window.customCards || [];
 window.customCardFeatures = window.customCardFeatures || [];
@@ -76,9 +76,25 @@ class EnergieBilanzKarte extends HTMLElement {
     const [j, m] = String(c.ab).split("-").map(Number);
     const start = new Date(j, (m || 1) - 1, 1);
     const ids = { pv: c.pv, bezug: c.bezug, einspeisung: c.einspeisung, laden: c.laden, entladen: c.entladen };
+    const NAMEN = { pv: "PV", bezug: "Netzbezug", einspeisung: "Einspeisung", laden: "Batterie geladen", entladen: "Batterie entladen" };
+    const gesetzt = Object.values(ids).filter((x) => x);
+    if (!gesetzt.length) { this._fehler = "Keine Sensoren eingestellt – bitte im Karten-Editor mindestens PV und Netzbezug wählen."; this._monate = null; this._update(); return; }
     try {
+      // Einheiten pruefen: jede Energie-Einheit (Wh, kWh, MWh, GJ …) wird von HA auf kWh umgerechnet; andere (z. B. W) passen nicht
+      this._hinweise = [];
+      const meta = await h.connection.sendMessagePromise({ type: "recorder/get_statistics_metadata", statistic_ids: gesetzt }).catch(() => null);
+      if (Array.isArray(meta)) {
+        const mm = new Map(meta.map((x) => [x.statistic_id, x]));
+        for (const [art, id] of Object.entries(ids)) {
+          if (!id) continue;
+          const x = mm.get(id), einheit = x?.statistics_unit_of_measurement || h.states[id]?.attributes?.unit_of_measurement || "";
+          if (!x) this._hinweise.push(`${NAMEN[art]} (${id}): keine Langzeitstatistik – der Sensor braucht state_class total_increasing oder total.`);
+          else if (x.unit_class && x.unit_class !== "energy") this._hinweise.push(`${NAMEN[art]} (${id}): Einheit „${einheit}“ ist keine Energie – bitte einen Zähler in Wh/kWh/MWh wählen (kein Leistungssensor in W).`);
+          else if (!x.has_sum && x.has_sum !== undefined) this._hinweise.push(`${NAMEN[art]} (${id}): Statistik ohne Zählerstand (sum) – Werte fehlen.`);
+        }
+      }
       const r = await h.connection.sendMessagePromise({ type: "recorder/statistics_during_period", start_time: start.toISOString(),
-        statistic_ids: Object.values(ids).filter((x) => x), period: "day", types: ["change", "sum"] });
+        statistic_ids: gesetzt, period: "day", types: ["change", "sum"], units: { energy: "kWh" } });
       const mon = new Map();
       for (const [art, id] of Object.entries(ids)) for (const z of (r && r[id]) || []) {
         const d = new Date(z.start), key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
@@ -90,6 +106,7 @@ class EnergieBilanzKarte extends HTMLElement {
         o.tage.add(d.getDate());
         (o.tw[d.getDate()] = o.tw[d.getDate()] || {})[art] = wert;
       }
+      this._fehler = null;
       this._monate = [...mon.values()].sort((a, b) => b.key.localeCompare(a.key));
       if (!this._wahl || !mon.has(this._wahl)) this._wahl = this._monate[0]?.key;
     } catch (e) { this._fehler = String(e?.message || e); }
@@ -150,6 +167,7 @@ class EnergieBilanzKarte extends HTMLElement {
       .auf .k2 ha-icon { --mdc-icon-size: 20px; }
       .auf .k2 .s { color: var(--secondary-text-color); font-size: 13px; }
       .auf .k2 .g2 { color: #43a047; font-size: 13px; }
+      .auf .k2 .g2.rot { color: #e53935; }
       .auf .k2 .pf { margin-left: auto; transition: transform .2s; color: var(--secondary-text-color); }
       .auf.offen .k2 .pf { transform: rotate(180deg); }
       .auf .in { display: none; padding: 0 12px 12px; }
@@ -157,10 +175,11 @@ class EnergieBilanzKarte extends HTMLElement {
       .reihe { display: flex; justify-content: space-between; font-size: 13px; padding: 4px 0; color: var(--primary-text-color); border-bottom: 1px solid color-mix(in srgb, var(--divider-color, #888) 40%, transparent); }
       .reihe span:first-child { color: var(--secondary-text-color); }
       .leer { color: var(--secondary-text-color); padding: 20px; text-align: center; }
-      .tg { width: 100%; height: 150px; display: block; }
+      .tg { width: 100%; height: 136px; display: block; }
+      .tgx { position: relative; height: 14px; margin-top: 2px; font-size: 10.5px; color: var(--secondary-text-color); }
+      .tgx span { position: absolute; top: 0; transform: translateX(-50%); }
       .tg .sp { cursor: pointer; } .tg .sp:hover rect.hg { fill: color-mix(in srgb, var(--primary-text-color) 7%, transparent); }
       .tg .sp.an rect.hg { fill: color-mix(in srgb, var(--primary-color) 18%, transparent); }
-      .tg text { font-size: 8px; fill: var(--secondary-text-color); }
       .leg { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11.5px; color: var(--secondary-text-color); margin: 4px 0 6px; }
       .leg i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 4px; vertical-align: -1px; }
       .tagdet { font-size: 12.5px; color: var(--primary-text-color); padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--primary-text-color) 5%, transparent); }
@@ -176,7 +195,8 @@ class EnergieBilanzKarte extends HTMLElement {
     const box = r.querySelector(".inhalt");
     if (this._fehler && !this._monate) { box.innerHTML = `<div class="leer">Fehler: ${this._fehler}</div>`; return; }
     if (!this._monate) return;
-    if (!this._monate.length) { box.innerHTML = `<div class="leer">Keine Statistik gefunden.</div>`; return; }
+    const hinw = (this._hinweise || []).map((t) => `<div class="warn">⚠ ${t}</div>`).join("");
+    if (!this._monate.length) { box.innerHTML = `${hinw}<div class="leer">Keine Statistik gefunden.</div>`; return; }
     const MON = ["Jan", "Feb", "Mär", "Apr", "Mai", "Jun", "Jul", "Aug", "Sep", "Okt", "Nov", "Dez"];
     const MONL = ["Januar", "Februar", "März", "April", "Mai", "Juni", "Juli", "August", "September", "Oktober", "November", "Dezember"];
     const maxPv = Math.max(...this._monate.map((x) => x.pv), 1);
@@ -224,6 +244,7 @@ class EnergieBilanzKarte extends HTMLElement {
     const eur = (v) => `${v.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`;
     box.innerHTML = `<div class="wrap"><div class="liste">${liste}</div><div>
       <div class="titel">${MONL[sel.m]} ${sel.j}</div>
+      ${hinw}
       ${sel.tage.size < (laufend ? new Date().getDate() : tageImMonat) ? `<div class="warn">⚠ Für ${(laufend ? new Date().getDate() : tageImMonat) - sel.tage.size} Tage dieses Monats fehlen Daten in der Statistik – Werte unvollständig.</div>` : ""}
       <div class="zus">☀ ${ganz(k.pv)} kWh PV · <b>${EN.f(k.autarkie, 0)} % Autarkie</b>${sollP != null ? ` · SOLL ${Math.round(sollP)} %` : ""}</div>
       <div class="kpi">${kpi}</div>
@@ -245,11 +266,11 @@ class EnergieBilanzKarte extends HTMLElement {
           <div class="reihe"><span>Wirkungsgrad (entladen / geladen)</span><span>${eta != null ? `${EN.f(eta, 0)} %` : "–"}</span></div>
           <div class="reihe"><span>Anteil am Verbrauch aus Batterie</span><span>${k.haus ? `${EN.f((k.ent / k.haus) * 100, 0)} %` : "–"}</span></div></div></div>
       <div class="auf${this._offen.finanzen ? " offen" : ""}" data-a="finanzen"><div class="k2"><ha-icon icon="mdi:currency-eur" style="color:#43a047"></ha-icon>Finanzen
-        <span class="g2">${ergebnis >= 0 ? "+" : ""}${eur(ergebnis)} Monatsergebnis</span><ha-icon class="pf" icon="mdi:chevron-down"></ha-icon></div>
+        <span class="${ergebnis >= 0 ? "g2" : "g2 rot"}">${ergebnis >= 0 ? "+" : ""}${eur(ergebnis)} Monatsergebnis</span><ha-icon class="pf" icon="mdi:chevron-down"></ha-icon></div>
         <div class="in"><div class="reihe"><span>Ersparnis selbst gedeckter Verbrauch (${ganz(k.haus - k.bez)} kWh × ${EN.f(pb * 100, 1)} ct)</span><span>${eur(ersparnis)}</span></div>
           <div class="reihe"><span>Einspeisevergütung (${ganz(k.ein)} kWh × ${EN.f(pe * 100, 1)} ct)</span><span>${eur(verguetung)}</span></div>
-          <div class="reihe"><span>Netzbezug bezahlt (${ganz(k.bez)} kWh)</span><span>${eur(-kosten)}</span></div>
-          <div class="reihe"><span><b>Nutzen der PV-Anlage</b></span><span><b>${eur(ergebnis)}</b></span></div></div></div>
+          <div class="reihe"><span>Netzbezug bezahlt (${ganz(k.bez)} kWh)</span><span class="${kosten > 0 ? "rot" : ""}">${eur(-kosten)}</span></div>
+          <div class="reihe"><span><b>Nutzen der PV-Anlage</b></span><span class="${ergebnis < 0 ? "rot" : ""}"><b>${eur(ergebnis)}</b></span></div></div></div>
     </div></div>`;
     box.querySelectorAll(".mo").forEach((el) => (el.onclick = () => { this._wahl = el.dataset.k; this._update(); }));
     box.querySelectorAll(".auf .k2").forEach((el) => (el.onclick = () => { const a = el.parentElement.dataset.a; this._offen[a] = !this._offen[a]; el.parentElement.classList.toggle("offen", this._offen[a]); }));
@@ -261,7 +282,7 @@ class EnergieBilanzKarte extends HTMLElement {
     const n = new Date(sel.j, sel.m + 1, 0).getDate();
     const tage = Array.from({ length: n }, (_, i) => { const w = sel.tw[i + 1]; return w ? { t: i + 1, ...EN.kenn(w) } : { t: i + 1, fehlt: true }; });
     const max = Math.max(1, ...tage.filter((x) => !x.fehlt).map((x) => Math.max(x.pv, x.haus)));
-    const W = 310, H = 150, unten = 14, oben = 6, sb = W / n, bw = Math.max(1.5, sb * 0.36), y = (v) => H - unten - (v / max) * (H - unten - oben);
+    const W = 310, H = 136, unten = 1, oben = 6, sb = W / n, bw = Math.max(1.5, sb * 0.36), y = (v) => H - unten - (v / max) * (H - unten - oben);
     if (this._tagWahl == null || !sel.tw[this._tagWahl] || this._tagMonat !== sel.key) {
       const da = tage.filter((x) => !x.fehlt); this._tagWahl = da.length ? da[da.length - 1].t : null; this._tagMonat = sel.key;
     }
@@ -277,10 +298,11 @@ class EnergieBilanzKarte extends HTMLElement {
         svg += `<rect x="${x0 + sb * 0.52}" y="${y(x.bez)}" width="${bw}" height="${H - unten - y(x.bez)}" fill="#ef5350"/>`;
         svg += `<rect x="${x0 + sb * 0.52}" y="${y(x.bez + selbst)}" width="${bw}" height="${y(x.bez) - y(x.bez + selbst)}" fill="#7e8cff"/>`;
       }
-      if (x.t === 1 || x.t % 5 === 0) svg += `<text x="${x0 + sb / 2}" y="${H - 3}" text-anchor="middle">${x.t}</text>`;
       svg += `</g>`;
     }
     svg += `</svg>`;
+    // Tageszahlen als HTML unter der Grafik: das SVG wird in die Breite gezogen (preserveAspectRatio none), Text darin wuerde mitverzerrt
+    svg += `<div class="tgx">${tage.filter((x) => x.t === 1 || x.t % 5 === 0).map((x) => `<span style="left:${((x.t - 0.5) / n) * 100}%">${x.t}</span>`).join("")}</div>`;
     const s = tage.find((x) => x.t === this._tagWahl);
     const dat = s ? new Date(sel.j, sel.m, s.t).toLocaleDateString("de-DE", { weekday: "short", day: "2-digit", month: "2-digit" }) : "";
     const det = !s ? "" : s.fehlt ? `<div class="tagdet"><b>${dat}</b>keine Daten</div>`
@@ -301,7 +323,7 @@ class EnergieBilanzKarte extends HTMLElement {
     const L = { pv: "PV (Tageszähler)", bezug: "Netzbezug", einspeisung: "Einspeisung", laden: "Batterie geladen", entladen: "Batterie entladen",
       ab: "Erster Monat (JJJJ-MM)", batterie_kwh: "Batteriegröße (kWh)", preis_bezug: "Strompreis Bezug (€/kWh)", preis_einspeisung: "Einspeisevergütung (€/kWh)" };
     return { schema: [
-      { type: "expandable", name: "s", flatten: true, title: "Sensoren (vorbelegt mit SolaX)", schema: ["pv", "bezug", "einspeisung", "laden", "entladen"].map((n) => ({ name: n, selector: ent })) },
+      { type: "expandable", name: "s", flatten: true, title: "Sensoren (Energiezähler in Wh, kWh oder MWh)", expanded: true, schema: ["pv", "bezug", "einspeisung", "laden", "entladen"].map((n) => ({ name: n, selector: ent })) },
       { name: "ab", selector: { text: {} } },
       { type: "grid", name: "", schema: [
         { name: "batterie_kwh", selector: { number: { min: 0, max: 100, step: 0.1, mode: "box" } } },
@@ -315,4 +337,4 @@ if (!window.customCards.some((c) => c.type === "energie-bilanz-karte"))
   window.customCards.push({ type: "energie-bilanz-karte", name: "Energie-Bilanz", description: "Monatsbilanz mit Vormonat/Vorjahr/Durchschnitt, SOLL/IST, Speicher und Finanzen", preview: true });
 }
 
-console.info("%c energie-bilanz-karte %c v1.0.0 ", "color:#fff;background:#03a9f4;font-weight:700", "color:#03a9f4");
+console.info("%c energie-bilanz-karte %c v1.1.0 ", "color:#fff;background:#03a9f4;font-weight:700", "color:#03a9f4");
